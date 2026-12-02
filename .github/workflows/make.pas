@@ -94,7 +94,7 @@ uses
         AddLibrary(BuildProject)
     end
     else
-      OutLog(etError, SelectString(BuildProject, '(Fatal|Error):'));
+      OutLog(etError, SelectString(BuildProject, '(Fatal|Error|ld(\.[a-z]+)?):'));
   end;
 
   function DownloadFile(const Uri: string): string; cdecl;
