@@ -2469,6 +2469,7 @@ begin
       if (Event^.Data <> NIL) then
         DoPropertyChange(Sender, Pmpv_event_property(Event^.Data));
   end;
+end;
 
 // -----------------------------------------------------------------------------
 
