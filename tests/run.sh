@@ -102,10 +102,14 @@ fi
 # --- scene detection
 BENCH=$ROOT/tools/scenedetect-bench
 if lazbuild -B "$BENCH/scenedetect_bench.lpi" >"$BENCH/build.log" 2>&1; then
-  out=$("${RUN[@]}" "$BENCH/scenedetect_bench" "$MEDIA/list.txt" 2>&1 | grep '^TOTAL')
+  all=$("${RUN[@]}" "$BENCH/scenedetect_bench" "$MEDIA/list.txt" 2>&1)
+  out=$(echo "$all" | grep '^TOTAL')
   echo "$out"
   echo "$out" | grep -q 'F1 1.000'
-  result "scenedetect" $?
+  rc=$?
+  # failed: all it said (the reason goes to stderr)
+  [ $rc -ne 0 ] && echo "$all" | tail -30
+  result "scenedetect" $rc
 else
   tail -30 "$BENCH/build.log"; result "scenedetect (build)" 1
 fi
