@@ -172,7 +172,10 @@ uses
       List := FindAllFiles(GetCurrentDir, '*.lpi');
       List.Sort;
       for BuildAll in List do
-        if not BuildAll.Contains(DirectorySeparator + 'use' + DirectorySeparator) then
+        // use/: submodules; tests/optional: they need SDL2 / BGLControls,
+        // the "optional" job of make.yml builds and runs them
+        if not BuildAll.Contains(DirectorySeparator + 'use' + DirectorySeparator) and
+          not BuildAll.Contains(DirectorySeparator + 'tests' + DirectorySeparator + 'optional' + DirectorySeparator) then
           BuildProject(BuildAll);
     finally
       List.Free;
