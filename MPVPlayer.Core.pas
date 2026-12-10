@@ -36,7 +36,7 @@ unit MPVPlayer.Core;
 interface
 
 uses
-  Classes, SysUtils, Types, libMPV.Client, MPVPlayer.Filters;
+  Classes, SysUtils, Types, Math, libMPV.Client, MPVPlayer.Filters;
 
 // -----------------------------------------------------------------------------
 
@@ -449,6 +449,16 @@ function MSToTimeStamp(const Time: Integer): String; // 'hh:mm:ss.zzz'
 // when mpv doesn't know a name, so both work with any mpv version
 function MPVOtherOptionName(const AName: String): String;
 
+// libmpv (FFmpeg, the renderers) expects the floating point exceptions masked,
+// as in C; FPC unmasks some, and then an operation that only gives a NaN in C
+// raises EInvalidOp ("Invalid floating point operation") in whatever thread
+// it happens. Threads inherit the mask of the thread that creates them, so it
+// is masked around mpv_create/mpv_initialize and around the render calls of
+// the GUI thread, and for good in the threads of the component.
+// MPVMaskFPU masks them and returns the previous mask, for MPVRestoreFPU
+function MPVMaskFPU: TFPUExceptionMask;
+procedure MPVRestoreFPU(const AMask: TFPUExceptionMask);
+
 // -----------------------------------------------------------------------------
 
 const
@@ -457,9 +467,6 @@ const
     (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000);
 
 implementation
-
-uses
-  Math;
 
 // -----------------------------------------------------------------------------
 
@@ -535,6 +542,21 @@ begin
   for i := Low(MPV_DEFAULT_OPTIONS) to High(MPV_DEFAULT_OPTIONS) do
     if SameText(OptionName(MPV_DEFAULT_OPTIONS[i]), AName) then Exit(True);
   Result := False;
+end;
+
+// -----------------------------------------------------------------------------
+
+function MPVMaskFPU: TFPUExceptionMask;
+begin
+  Result := GetExceptionMask;
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
+end;
+
+procedure MPVRestoreFPU(const AMask: TFPUExceptionMask);
+begin
+  // what happened while masked must not raise later
+  ClearExceptions(False);
+  SetExceptionMask(AMask);
 end;
 
 // -----------------------------------------------------------------------------
@@ -771,7 +793,11 @@ end;
 // -----------------------------------------------------------------------------
 
 function TMPVCore.Initialize(AWindowID: Int64 = 0): Boolean;
+var
+  fpu: TFPUExceptionMask;
 begin
+  // the threads of mpv start here: with the exceptions masked (MPVMaskFPU)
+  fpu := MPVMaskFPU;
   EnterCriticalSection(FUnInitCS);
   try
     if FInitialized then Exit(True);
@@ -838,6 +864,7 @@ begin
       RebuildAudioFilters;
   finally
     LeaveCriticalSection(FUnInitCS);
+    MPVRestoreFPU(fpu);
   end;
 end;
 
@@ -2442,11 +2469,6 @@ begin
       if (Event^.Data <> NIL) then
         DoPropertyChange(Sender, Pmpv_event_property(Event^.Data));
   end;
-end;
-
-// -----------------------------------------------------------------------------
-
-
 
 // -----------------------------------------------------------------------------
 
