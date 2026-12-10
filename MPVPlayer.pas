@@ -1002,6 +1002,10 @@ begin
   Stuck := FRenderGL.Stuck;
   FreeAndNil(FRenderGL);
 
+  // mpv must not be destroyed while that thread keeps its render context
+  // (see TMPVCore.DestroyHandle)
+  if Stuck then FCore.RenderStuck := True;
+
   if Stuck and Assigned(FGL) then
   begin
     // the render thread didn't end and still draws on it: don't free it
