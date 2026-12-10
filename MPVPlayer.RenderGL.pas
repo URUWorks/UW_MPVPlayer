@@ -183,6 +183,36 @@ type
 
 implementation
 
+uses
+  Math, ctypes;
+
+// -----------------------------------------------------------------------------
+
+// the render calls with the floating point exceptions masked (MPVMaskFPU):
+// in the GUI thread they aren't
+function MaskedRenderCreate(var ARes: Pmpv_render_context; var AMPV: mpv_handle; AParams: Pmpv_render_param): cint;
+var
+  fpu: TFPUExceptionMask;
+begin
+  fpu := MPVMaskFPU;
+  try
+    Result := mpv_render_context_create(ARes, AMPV, AParams);
+  finally
+    MPVRestoreFPU(fpu);
+  end;
+end;
+
+function MaskedRender(var ACtx: mpv_render_context; AParams: Pmpv_render_param): cint;
+var
+  fpu: TFPUExceptionMask;
+begin
+  fpu := MPVMaskFPU;
+  try
+    Result := mpv_render_context_render(ACtx, AParams);
+  finally
+    MPVRestoreFPU(fpu);
+  end;
+end;
 {$IF DEFINED(UNIX) AND NOT DEFINED(DARWIN)}
 var
   hLibEGL: TLibHandle = NilHandle;
@@ -418,6 +448,7 @@ var
   OuterPool, LoopPool: NSAutoreleasePool;
 {$ENDIF}
 begin
+  MPVMaskFPU; // libmpv renders here (see MPVMaskFPU)
   {$IFDEF DARWIN}
   // On macOS, Cocoa/OpenGL autoreleased objects can trigger exceptions
   // when the thread exits, causing an LCL modal alert and deadlock.
@@ -487,7 +518,7 @@ begin
     SetCreateParams(mpvRenderParams, mpvOpenGLParams, True);
 
     FGL.MakeCurrent();
-    FError := mpv_render_context_create(mpvRenderContext, mpvHandle^, Pmpv_render_param(@mpvRenderParams[0]));
+    FError := MaskedRenderCreate(mpvRenderContext, mpvHandle^, Pmpv_render_param(@mpvRenderParams[0]));
     if FError <> MPV_ERROR_SUCCESS then Exit;
 
     mpv_render_context_set_update_callback(mpvRenderContext^, @LIBMPV_RENDER_EVENT, Owner);
@@ -565,7 +596,7 @@ begin
       FGL.MakeCurrent();
 
     ResetGLState;
-    mpv_render_context_render(mpvRenderContext^, Pmpv_render_param(@mpvUpdateParams[0]));
+    MaskedRender(mpvRenderContext^, Pmpv_render_param(@mpvUpdateParams[0]));
     {$IFDEF BGLCONTROLS}
     Owner.DoDraw;
     {$ENDIF}
@@ -751,7 +782,7 @@ begin
   // synchronous commands to mpv, which could then wait on this renderer.
   SetCreateParams(mpvRenderParams, mpvOpenGLParams, False);
 
-  if mpv_render_context_create(mpvRenderContext, FHandle^, Pmpv_render_param(@mpvRenderParams[0])) <> MPV_ERROR_SUCCESS then
+  if MaskedRenderCreate(mpvRenderContext, FHandle^, Pmpv_render_param(@mpvRenderParams[0])) <> MPV_ERROR_SUCCESS then
   begin
     mpvRenderContext := NIL;
     Exit;
@@ -956,7 +987,7 @@ begin
   ResetGLState;
 
   // nothing was drawn (bad parameters or context): don't present garbage
-  if mpv_render_context_render(mpvRenderContext^, Pmpv_render_param(@mpvUpdateParams[0])) < 0 then
+  if MaskedRender(mpvRenderContext^, Pmpv_render_param(@mpvUpdateParams[0])) < 0 then
     Exit;
   {$IFDEF BGLCONTROLS}
   DoDraw; // before, OnDraw was only called by the render thread
