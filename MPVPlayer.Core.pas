@@ -132,6 +132,7 @@ type
     FLastPos: Integer;
     FInEvents: Boolean;
     FShutdownPending: Boolean;
+    FRenderStuck: Boolean;
     // last values reported by mpv (observed), for the playback timer and the
     // paint path: they don't call into mpv
     FObsTimePos: Double;
@@ -371,6 +372,9 @@ type
     property Version: DWord read FVersion;
     property VersionString: String read GetVersionString;
     property Initialized: Boolean read FInitialized;
+    // set by the owner (TMPVPlayer) when its render thread didn't end: the
+    // render context was not freed, see DestroyHandle
+    property RenderStuck: Boolean read FRenderStuck write FRenderStuck;
     property OnInternalVideoReconfig: TNotifyEvent read FOnInternalVideoReconfig write FOnInternalVideoReconfig;
     property OnInternalBeforeUnInitialize: TNotifyEvent read FOnInternalBeforeUnInitialize write FOnInternalBeforeUnInitialize;
     property OnInternalAfterUnInitialize: TNotifyEvent read FOnInternalAfterUnInitialize write FOnInternalAfterUnInitialize;
@@ -579,6 +583,102 @@ end;
 
 // -----------------------------------------------------------------------------
 
+{$IFDEF WINDOWS}
+// user32 (declared here: the Windows unit would hide Rect, TRect... of Types)
+const
+  QS_SENDMESSAGE    = $0040;
+  PM_NOREMOVE       = $0000;
+  PM_QS_SENDMESSAGE = QS_SENDMESSAGE shl 16;
+  WAIT_OBJECT_0     = 0;
+  INFINITE_WAIT     = $FFFFFFFF;
+
+type
+  TWinMsg = record
+    hwnd: PtrUInt;
+    message: LongWord;
+    wParam: PtrUInt;
+    lParam: PtrInt;
+    time: LongWord;
+    pt: TPoint;
+    lPrivate: LongWord;
+  end;
+
+function MsgWaitForMultipleObjects(nCount: LongWord; pHandles: Pointer;
+  fWaitAll: LongBool; dwMilliseconds, dwWakeMask: LongWord): LongWord; stdcall;
+  external 'user32.dll' name 'MsgWaitForMultipleObjects';
+function PeekMessageW(var lpMsg: TWinMsg; hWnd: PtrUInt; wMsgFilterMin,
+  wMsgFilterMax, wRemoveMsg: LongWord): LongBool; stdcall;
+  external 'user32.dll' name 'PeekMessageW';
+
+type
+
+  { TMPVDestroyThread }
+
+  // mpv_terminate_destroy outside the GUI thread (see TerminateDestroy)
+  TMPVDestroyThread = class(TThread)
+  private
+    FHandle: Pmpv_handle;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(const AHandle: Pmpv_handle);
+  end;
+
+constructor TMPVDestroyThread.Create(const AHandle: Pmpv_handle);
+begin
+  FHandle := AHandle;
+  FreeOnTerminate := False;
+  inherited Create(False);
+end;
+
+procedure TMPVDestroyThread.Execute;
+begin
+  mpv_terminate_destroy(FHandle^);
+end;
+{$ENDIF}
+
+// -----------------------------------------------------------------------------
+
+// Windows, embedding: mpv draws in a child window of ours (wid) that its own
+// thread creates and destroys. While a window of another thread is a child of
+// ours, Windows ties both threads: destroying it (the end of the file, when
+// mpv ends) sends messages to our window and waits for the GUI thread to
+// answer them (focus, activation...). mpv_terminate_destroy waits for that
+// window to be destroyed, so called from the GUI thread both waited for each
+// other and the app hung. It happened mostly when a file was opened again
+// while mpv was still opening it (its window had just been created).
+// Here mpv is destroyed in another thread and the GUI thread waits answering
+// only the messages sent by other threads (no input, timers or posted
+// messages: no LCL code runs in between, except the window procedures of
+// those messages).
+procedure TerminateDestroy(const AHandle: Pmpv_handle);
+{$IFDEF WINDOWS}
+var
+  T: TMPVDestroyThread;
+  H: THandle;
+  Msg: TWinMsg;
+begin
+  T := TMPVDestroyThread.Create(AHandle);
+  try
+    H := T.Handle;
+    // the ones already waiting, then each new one until the thread ends
+    PeekMessageW(Msg, 0, 0, 0, PM_NOREMOVE or PM_QS_SENDMESSAGE);
+    while MsgWaitForMultipleObjects(1, @H, False, INFINITE_WAIT, QS_SENDMESSAGE) <> WAIT_OBJECT_0 do
+      // dispatches the sent messages, removes nothing from the queue
+      PeekMessageW(Msg, 0, 0, 0, PM_NOREMOVE or PM_QS_SENDMESSAGE);
+    T.WaitFor;
+  finally
+    T.Free;
+  end;
+end;
+{$ELSE}
+begin
+  mpv_terminate_destroy(AHandle^);
+end;
+{$ENDIF}
+
+// -----------------------------------------------------------------------------
+
 { TMPVWaker }
 
 // -----------------------------------------------------------------------------
@@ -671,6 +771,7 @@ begin
   FLastPos := -1;
   FInEvents := False;
   FShutdownPending := False;
+  FRenderStuck := False;
   FObsTimePos := 0;
   FObsDuration := 0;
   FObsPause := False;
@@ -768,6 +869,8 @@ end;
 // -----------------------------------------------------------------------------
 
 procedure TMPVCore.DestroyHandle;
+var
+  QuitArgs: array[0..1] of PChar;
 begin
   // the handle of a failed Initialize, or of a session that is closing
   if not Assigned(FMPV_HANDLE) then Exit;
@@ -784,8 +887,21 @@ begin
   if Assigned(mpv_unobserve_property) then
     mpv_unobserve_property(FMPV_HANDLE^, 0);
 
-  if Assigned(mpv_terminate_destroy) then
-    mpv_terminate_destroy(FMPV_HANDLE^);
+  if FRenderStuck then
+  begin
+    // the render thread didn't end and its render context was not freed:
+    // mpv_terminate_destroy waits for the video output, which waits for that
+    // context, and never returned (the app hung). mpv is told to quit (the
+    // playback and the audio stop) without waiting, and the handle is left
+    // behind, as the render thread is. The next file starts a new mpv.
+    FRenderStuck := False;
+    QuitArgs[0] := 'quit';
+    QuitArgs[1] := NIL;
+    if Assigned(mpv_command_async) then
+      mpv_command_async(FMPV_HANDLE^, 0, PPChar(@QuitArgs[0]));
+  end
+  else if Assigned(mpv_terminate_destroy) then
+    TerminateDestroy(FMPV_HANDLE);
 
   FMPV_HANDLE := NIL;
 end;
@@ -1416,8 +1532,11 @@ procedure TMPVCore.Close(const AForce: Boolean = True);
 begin
   if AForce then
   begin
-    // stop the file before the render context and mpv are freed
-    if FInitialized and IsPlaying then mpv_command_(['stop']);
+    // stop the file before the render context and mpv are freed. Windows:
+    // without waiting, "stop" destroys mpv's window and the GUI thread must
+    // be free to answer it (see TerminateDestroy)
+    if FInitialized and IsPlaying then
+      mpv_command_(['stop']{$IFDEF WINDOWS}, 1{$ENDIF});
     UnInitialize;
   end
   else
