@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# the migrate27 test files: their line ends are part of the test
+tests/migrate/** -text

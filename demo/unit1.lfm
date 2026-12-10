@@ -70,13 +70,13 @@ object Form1: TForm1
     ParentColor = False
     TabOrder = 5
     UseDockManager = False
-    AutoStartPlayback = True
-    AutoLoadSubtitle = False
+    Core.AutoStartPlayback = True
+    Core.AutoLoadSubtitle = False
     KeepAspect = True
     NoAudioDisplay = False
     RendererMode = rmEmbedding
     RenderFailAction = rfNone
-    LogLevel = llStatus
+    Core.LogLevel = llStatus
     BackImage.Data = {
       1754506F727461626C654E6574776F726B47726170686963E565020089504E47
       0D0A1A0A0000000D4948445200000200000002000806000000F478D4FA000000
@@ -4992,14 +4992,14 @@ object Form1: TForm1
       B624075F6C04F212C9A7CBFF01BE357A9FE20BAD730000000049454E44AE4260
       82
     }
-    OnStartFile = mpvStartFile
-    OnFileLoaded = mpvFileLoaded
-    OnPlay = mpvPlay
-    OnStop = mpvStop
-    OnPause = mpvPause
-    OnTimeChanged = mpvTimeChanged
-    OnBuffering = mpvBuffering
-    OnLogMessage = mpvLogMessage
+    Core.OnStartFile = mpvStartFile
+    Core.OnFileLoaded = mpvFileLoaded
+    Core.OnPlay = mpvPlay
+    Core.OnStop = mpvStop
+    Core.OnPause = mpvPause
+    Core.OnTimeChanged = mpvTimeChanged
+    Core.OnBuffering = mpvBuffering
+    Core.OnLogMessage = mpvLogMessage
   end
   object TrackBar1: TTrackBar
     Left = 8

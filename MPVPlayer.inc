@@ -22,7 +22,6 @@
 {$IFDEF DARWIN}
   {$modeswitch Objectivec1}
 {$ENDIF}
-{$DEFINE USETIMER}
 {$DEFINE ENABLE_BACKIMAGE}
 {$DEFINE ENABLE_SMPTE}
 {.$DEFINE ENABLE_EXT_EVENTS}
@@ -35,6 +34,18 @@
 // from a worker thread: render from the GUI thread, inside the paint event.
 {$IF DEFINED(LCLGTK3) OR DEFINED(LCLQt5) OR DEFINED(LCLQt6)}
   {$DEFINE MPVGL_MAINTHREAD}
+{$ENDIF}
+
+// SDL2 renderer: SDL's video only works in the main thread on macOS, so
+// there SDL draws in the GUI thread instead of a render thread (define it
+// to test that path elsewhere)
+{$IFDEF DARWIN}
+  {$DEFINE MPVSDL_MAINTHREAD}
+{$ENDIF}
+
+// X11 toolkits: keep the X error handler that mpv's windows replace
+{$IF DEFINED(UNIX) AND NOT DEFINED(DARWIN) AND (DEFINED(LCLGTK2) OR DEFINED(LCLGTK3) OR DEFINED(LCLQt5) OR DEFINED(LCLQt6))}
+  {$DEFINE MPV_X11_ERRORS}
 {$ENDIF}
 
 

@@ -27,9 +27,13 @@ unit MPVPlayer.RenderGL;
 interface
 
 uses
-  Classes, SysUtils, libMPV.Client, libMPV.Render, libMPV.Render_gl, gl, glext,
+  Classes, SysUtils, libMPV.Client, libMPV.Render, libMPV.Render_gl, MPVPlayer.Core, gl,
   OpenGLContext
-  {$IF DEFINED(UNIX) AND NOT DEFINED(DARWIN)}, dynlibs, xlib, glx{$ENDIF}
+  // glext: GL constants of the GUI thread renderer, and wglGetProcAddress
+  // (Windows, macOS)
+  {$IF DEFINED(MPVGL_MAINTHREAD) OR NOT DEFINED(UNIX) OR DEFINED(DARWIN)}, glext{$ENDIF}
+  {$IF DEFINED(UNIX) AND NOT DEFINED(DARWIN)}, dynlibs, glx{$ENDIF}
+  {$IF DEFINED(MPVGL_MAINTHREAD) AND DEFINED(UNIX) AND NOT DEFINED(DARWIN) AND NOT DEFINED(LCLGTK3)}, xlib{$ENDIF}
   {$IFDEF LCLGTK3}, LazGLib2, LazGObject2, LazGtk3, gtk3widgets{$ENDIF}
   {$IFDEF BGLCONTROLS}, BGRAOpenGL{$ENDIF}
   {$IFDEF DARWIN}, CocoaAll{$ENDIF};
@@ -41,8 +45,15 @@ type
   { TUWOpenGLControl }
 
   TUWOpenGLControl = class(TOpenGLControl)
+  private
+    FOnBeforeDestroyWnd: TNotifyEvent;
+  protected
+    procedure DestroyWnd; override;
   public
     procedure Paint; override;
+    // the window is about to be destroyed (the form is freed, or the handle
+    // recreated): the renderer must stop drawing on it
+    property OnBeforeDestroyWnd: TNotifyEvent read FOnBeforeDestroyWnd write FOnBeforeDestroyWnd;
   end;
 
   {$IFDEF BGLCONTROLS}
@@ -56,12 +67,16 @@ type
   TMPVPlayerRenderThread = class(TThread)
   private
     FGL: TUWOpenGLControl;
+    // written by the GUI thread, read by the render thread, always together
+    // (the render thread never reads a new width with an old height)
+    FSizeLock: TRTLCriticalSection;
     FWidth: Integer;
     FHeight: Integer;
+    FFlipY: Integer;
     FError: mpv_error;
     mpvHandle: Pmpv_handle;
-    mpvRenderParams: array of mpv_render_param;
-    mpvUpdateParams: array of mpv_render_param;
+    mpvRenderParams: array[0..3] of mpv_render_param;
+    mpvUpdateParams: array[0..3] of mpv_render_param;
     mpvOpenGLParams: mpv_opengl_init_params;
     mpvRenderContext: pmpv_render_context;
     mpvfbo: mpv_opengl_fbo;
@@ -78,10 +93,7 @@ type
     IsRenderActive : Boolean;
     ForceInvalidateContext: Boolean;
     Ready: Boolean;
-    {$IFDEF BGLCONTROLS}
-    FDrawCallback: TMPVPlayerDrawEvent;
-    {$ENDIF}
-    constructor Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle; AOwner: TMPVPlayerRenderGL {$IFDEF BGLCONTROLS}; ADrawCallback: TMPVPlayerDrawEvent = NIL{$ENDIF});
+    constructor Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle; AOwner: TMPVPlayerRenderGL; const AWidth, AHeight: Integer);
     destructor Destroy; override;
     procedure Execute; override;
     procedure UpdateSize(const AWidth, AHeight: Integer);
@@ -93,14 +105,18 @@ type
   TMPVPlayerRenderGL = class
   private
     FThread: TMPVPlayerRenderThread;
+    FLibLoaded: Boolean; // holds a reference of the render functions
+    FStuck: Boolean;     // the render thread didn't end: it still uses the control
     {$IFDEF MPVGL_MAINTHREAD}
     // Renderer for the GUI thread. mpv's update callback runs on mpv's own
-    // threads and only touches FActive/FQueued, always under FLock. Everything
-    // else is used from the GUI thread only.
+    // threads and only signals FWaker (no RTL work in those threads: before,
+    // it queued from there with TThread.ForceQueue), which queues
+    // DoQueuedUpdate in the GUI thread. Everything else is used from the GUI
+    // thread only.
     FLock: TRTLCriticalSection;
+    FWaker: TMPVWaker;
     FActive: Boolean;
     FQueued: Boolean;
-    FLibLoaded: Boolean;
     FRecreate: Boolean;
     FGL: TUWOpenGLControl;
     FHandle: Pmpv_handle;
@@ -113,7 +129,7 @@ type
     {$ENDIF}
     mpvRenderContext: pmpv_render_context;
     mpvOpenGLParams: mpv_opengl_init_params;
-    mpvRenderParams: array[0..2] of mpv_render_param;
+    mpvRenderParams: array[0..3] of mpv_render_param;
     mpvUpdateParams: array[0..3] of mpv_render_param;
     mpvfbo: mpv_opengl_fbo;
     FBlockForTargetTime: Integer;
@@ -131,8 +147,23 @@ type
     procedure DoQueuedUpdate;
     {$ENDIF}
     function GetRenderActive: Boolean;
+    {$IFDEF BGLCONTROLS}
+  private
+    FDrawLock: TRTLCriticalSection; // OnDraw is read by the render thread
+    FOnDraw: TMPVPlayerDrawEvent;
+    procedure DoDraw;
+    procedure SetOnDraw(const AValue: TMPVPlayerDrawEvent);
+    {$ENDIF}
   public
-    constructor Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle{$IFDEF BGLCONTROLS}; ADrawCallback: TMPVPlayerDrawEvent = NIL{$ENDIF});
+    {$IFDEF BGLCONTROLS}
+    DrawSender: TObject; // the Sender of OnDraw (the player)
+    // drawn over the video with BGLCanvas after every frame: from the render
+    // thread (MPVGL_MAINTHREAD: from the GUI thread, in the paint event). Read
+    // on every frame, so it can be changed while playing
+    property OnDraw: TMPVPlayerDrawEvent read FOnDraw write SetOnDraw;
+    {$ENDIF}
+    // AWidth/AHeight: the size of the GL surface in pixels (render thread)
+    constructor Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle; const AWidth, AHeight: Integer);
     destructor Destroy; override;
     procedure Terminate;
     procedure Render(const ForceInvalidate: Boolean = False);
@@ -143,6 +174,9 @@ type
     {$ENDIF}
 
     property Active: Boolean read GetRenderActive;
+    // True when the render thread didn't end in time: its GL control (and
+    // the render functions) must not be freed, the thread still uses them
+    property Stuck: Boolean read FStuck;
   end;
 
 // -----------------------------------------------------------------------------
@@ -159,6 +193,15 @@ var
 // -----------------------------------------------------------------------------
 
 { TUWOpenGLControl }
+
+// -----------------------------------------------------------------------------
+
+procedure TUWOpenGLControl.DestroyWnd;
+begin
+  if Assigned(FOnBeforeDestroyWnd) then
+    FOnBeforeDestroyWnd(Self);
+  inherited DestroyWnd;
+end;
 
 // -----------------------------------------------------------------------------
 
@@ -205,6 +248,7 @@ begin
   if Result = NIL then
     Result := GetProcAddress(LibGL, Name);
 end;
+
 {$ELSE}
 function get_proc_address_mpv(ctx: Pointer; Name: PChar): Pointer; cdecl;
 begin
@@ -214,6 +258,54 @@ begin
     Result := wglGetProcAddress(Name);
 end;
 {$ENDIF}
+
+// -----------------------------------------------------------------------------
+
+// the parameters of mpv_render_context_create, ended by INVALID. AAdvanced:
+// MPV_RENDER_PARAM_ADVANCED_CONTROL (only for the render thread: the GUI
+// thread also sends synchronous commands to mpv, which could then wait on it)
+procedure SetCreateParams(var AParams: array of mpv_render_param; var AGLParams: mpv_opengl_init_params; const AAdvanced: Boolean);
+var
+  n: Integer;
+
+  procedure Add(const AType: mpv_render_param_type; const AData: Pointer);
+  begin
+    AParams[n]._type := AType;
+    AParams[n].Data := AData;
+    Inc(n);
+  end;
+
+begin
+  AGLParams.get_proc_address := @get_proc_address_mpv;
+  AGLParams.get_proc_address_ctx := NIL;
+  n := 0;
+  Add(MPV_RENDER_PARAM_API_TYPE, PChar(MPV_RENDER_API_TYPE_OPENGL));
+  Add(MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, @AGLParams);
+  if AAdvanced then
+    Add(MPV_RENDER_PARAM_ADVANCED_CONTROL, @MPV_RENDER_PARAM_ADVANCED_CONTROL_ENABLED);
+  Add(MPV_RENDER_PARAM_INVALID, NIL);
+end;
+
+// the parameters of every mpv_render_context_render: the FBO, flip, and (GUI
+// thread) MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME when ABlockForTargetTime <> NIL
+procedure SetUpdateParams(var AParams: array of mpv_render_param; const AFBO: Pointer; const AFlipY, ABlockForTargetTime: PInteger);
+var
+  n: Integer;
+begin
+  AParams[0]._type := MPV_RENDER_PARAM_OPENGL_FBO;
+  AParams[0].Data  := AFBO;
+  AParams[1]._type := MPV_RENDER_PARAM_FLIP_Y;
+  AParams[1].Data  := AFlipY;
+  n := 2;
+  if ABlockForTargetTime <> NIL then
+  begin
+    AParams[n]._type := MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME;
+    AParams[n].Data  := ABlockForTargetTime;
+    Inc(n);
+  end;
+  AParams[n]._type := MPV_RENDER_PARAM_INVALID;
+  AParams[n].Data  := NIL;
+end;
 
 // -----------------------------------------------------------------------------
 
@@ -275,7 +367,7 @@ end;
 
 // -----------------------------------------------------------------------------
 
-constructor TMPVPlayerRenderThread.Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle; AOwner: TMPVPlayerRenderGL {$IFDEF BGLCONTROLS}; ADrawCallback: TMPVPlayerDrawEvent = NIL{$ENDIF});
+constructor TMPVPlayerRenderThread.Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle; AOwner: TMPVPlayerRenderGL; const AWidth, AHeight: Integer);
 begin
   inherited Create(True);
 
@@ -284,12 +376,10 @@ begin
   ReadyEvent := RTLEventCreate;
   Owner := AOwner;
   mpvHandle := AHandle;
-  {$IFDEF BGLCONTROLS}
-  FDrawCallback := ADrawCallback;
-  {$ENDIF}
   FGL := AControl;
-  FWidth := FGL.ClientWidth;
-  FHeight := FGL.ClientHeight;
+  FFlipY := 1;
+  InitCriticalSection(FSizeLock);
+  UpdateSize(AWidth, AHeight);
   FGL.ReleaseContext;
 
   IsRenderActive := False;
@@ -304,6 +394,7 @@ destructor TMPVPlayerRenderThread.Destroy;
 begin
   RTLEventDestroy(Event);
   RTLEventDestroy(ReadyEvent);
+  DoneCriticalSection(FSizeLock);
   Owner := NIL;
   mpvHandle := NIL;
 
@@ -393,19 +484,7 @@ function TMPVPlayerRenderThread.InitializeRenderContext: Boolean;
 begin
   Result := False;
   try
-    mpvOpenGLParams.get_proc_address := @get_proc_address_mpv;
-    mpvOpenGLParams.get_proc_address_ctx := NIL;
-
-    // Initialize params
-    SetLength(mpvRenderParams, 4);
-    mpvRenderParams[0]._type := MPV_RENDER_PARAM_API_TYPE;
-    mpvRenderParams[0].Data  := PChar(MPV_RENDER_API_TYPE_OPENGL);
-    mpvRenderParams[1]._type := MPV_RENDER_PARAM_OPENGL_INIT_PARAMS;
-    mpvRenderParams[1].Data  := @mpvOpenGLParams;
-    mpvRenderParams[2]._type := MPV_RENDER_PARAM_ADVANCED_CONTROL;
-    mpvRenderParams[2].Data  := @MPV_RENDER_PARAM_ADVANCED_CONTROL_ENABLED;
-    mpvRenderParams[3]._type := MPV_RENDER_PARAM_INVALID;
-    mpvRenderParams[3].Data  := NIL;
+    SetCreateParams(mpvRenderParams, mpvOpenGLParams, True);
 
     FGL.MakeCurrent();
     FError := mpv_render_context_create(mpvRenderContext, mpvHandle^, Pmpv_render_param(@mpvRenderParams[0]));
@@ -415,13 +494,7 @@ begin
 
     // Update params
     Update_mpvfbo;
-    SetLength(mpvUpdateParams, 3);
-    mpvUpdateParams[0]._type := MPV_RENDER_PARAM_OPENGL_FBO;
-    mpvUpdateParams[0].Data  := @mpvfbo;
-    mpvUpdateParams[1]._type := MPV_RENDER_PARAM_FLIP_Y;
-    mpvUpdateParams[1].Data  := @MPV_RENDER_PARAM_ADVANCED_CONTROL_ENABLED;
-    mpvUpdateParams[2]._type := MPV_RENDER_PARAM_INVALID;
-    mpvUpdateParams[2].Data  := NIL;
+    SetUpdateParams(mpvUpdateParams, @mpvfbo, @FFlipY, NIL);
 
     IsRenderActive := True;
     Result := True;
@@ -448,9 +521,8 @@ begin
       FGL.ReleaseContext;
   end;
 
-  SetLength(mpvRenderParams, 0);
-  SetLength(mpvUpdateParams, 0);
-  UnInitialize_libMPV_Render;
+  // the render functions are released by TMPVPlayerRenderGL in the GUI
+  // thread, after this thread ended (they're reference counted there)
 end;
 
 // -----------------------------------------------------------------------------
@@ -466,16 +538,20 @@ procedure TMPVPlayerRenderThread.Update_mpvfbo;
 begin
   mpvfbo.internal_format := 0;
   mpvfbo.fbo := 0;
+  EnterCriticalSection(FSizeLock);
   mpvfbo.w := FWidth;
   mpvfbo.h := FHeight;
+  LeaveCriticalSection(FSizeLock);
 end;
 
 // -----------------------------------------------------------------------------
 
 procedure TMPVPlayerRenderThread.UpdateSize(const AWidth, AHeight: Integer);
 begin
+  EnterCriticalSection(FSizeLock);
   FWidth  := AWidth;
   FHeight := AHeight;
+  LeaveCriticalSection(FSizeLock);
 end;
 
 // -----------------------------------------------------------------------------
@@ -491,11 +567,7 @@ begin
     ResetGLState;
     mpv_render_context_render(mpvRenderContext^, Pmpv_render_param(@mpvUpdateParams[0]));
     {$IFDEF BGLCONTROLS}
-    if Assigned(FDrawCallback) then
-    begin
-      BGLViewPort(FGL.ClientWidth, FGL.ClientHeight);
-      FDrawCallback(Self, BGLCanvas);
-    end;
+    Owner.DoDraw;
     {$ENDIF}
 
     if IsRenderActive and not IsDestroyingGL then
@@ -514,10 +586,14 @@ end;
 
 // -----------------------------------------------------------------------------
 
-constructor TMPVPlayerRenderGL.Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle{$IFDEF BGLCONTROLS}; ADrawCallback: TMPVPlayerDrawEvent = NIL{$ENDIF});
+constructor TMPVPlayerRenderGL.Create(AControl: TUWOpenGLControl; AHandle: Pmpv_handle; const AWidth, AHeight: Integer);
 begin
+  {$IFDEF BGLCONTROLS}
+  InitCriticalSection(FDrawLock);
+  {$ENDIF}
   {$IFDEF MPVGL_MAINTHREAD}
   InitCriticalSection(FLock);
+  FWaker := TMPVWaker.Create(@DoQueuedUpdate);
   FGL := AControl;
   FHandle := AHandle;
   FFlipY := 1; // both draw bottom-up: GtkGLArea's FBO and the GLX window
@@ -543,9 +619,10 @@ begin
   Exit;
   {$ENDIF}
 
-  if Initialize_libMPV_Render(hLibMPV) then
+  FLibLoaded := Initialize_libMPV_Render(hLibMPV);
+  if FLibLoaded then
   begin
-    FThread := TMPVPlayerRenderThread.Create(AControl, AHandle, Self{$IFDEF BGLCONTROLS}, ADrawCallback{$ENDIF});
+    FThread := TMPVPlayerRenderThread.Create(AControl, AHandle, Self, AWidth, AHeight);
     FThread.Start;
     RTLEventWaitFor(FThread.ReadyEvent, 5000);
   end;
@@ -558,6 +635,9 @@ begin
   Terminate;
   {$IFDEF MPVGL_MAINTHREAD}
   DoneCriticalSection(FLock);
+  {$ENDIF}
+  {$IFDEF BGLCONTROLS}
+  DoneCriticalSection(FDrawLock);
   {$ENDIF}
   inherited Destroy;
 end;
@@ -578,6 +658,8 @@ begin
   {$ENDIF}
 
   FreeRenderContext(True);
+  // after the callback is gone: nothing signals the waker anymore
+  FreeAndNil(FWaker);
 
   if FLibLoaded then
   begin
@@ -607,7 +689,18 @@ begin
     if FThread.Finished then
       FreeAndNil(FThread)
     else
+    begin
+      // the thread is leaked and keeps the GL control and the render
+      // functions: the owner must not free them (see Stuck)
+      FStuck := True;
       FThread := NIL;
+    end;
+  end;
+
+  if FLibLoaded and not FStuck then
+  begin
+    UnInitialize_libMPV_Render;
+    FLibLoaded := False;
   end;
 end;
 
@@ -654,17 +747,9 @@ begin
   ConnectGLArea;
   {$ENDIF}
 
-  mpvOpenGLParams.get_proc_address := @get_proc_address_mpv;
-  mpvOpenGLParams.get_proc_address_ctx := NIL;
-
   // No MPV_RENDER_PARAM_ADVANCED_CONTROL: the GUI thread also sends
   // synchronous commands to mpv, which could then wait on this renderer.
-  mpvRenderParams[0]._type := MPV_RENDER_PARAM_API_TYPE;
-  mpvRenderParams[0].Data  := PChar(MPV_RENDER_API_TYPE_OPENGL);
-  mpvRenderParams[1]._type := MPV_RENDER_PARAM_OPENGL_INIT_PARAMS;
-  mpvRenderParams[1].Data  := @mpvOpenGLParams;
-  mpvRenderParams[2]._type := MPV_RENDER_PARAM_INVALID;
-  mpvRenderParams[2].Data  := NIL;
+  SetCreateParams(mpvRenderParams, mpvOpenGLParams, False);
 
   if mpv_render_context_create(mpvRenderContext, FHandle^, Pmpv_render_param(@mpvRenderParams[0])) <> MPV_ERROR_SUCCESS then
   begin
@@ -672,19 +757,12 @@ begin
     Exit;
   end;
 
-  mpvUpdateParams[0]._type := MPV_RENDER_PARAM_OPENGL_FBO;
-  mpvUpdateParams[0].Data  := @mpvfbo;
-  mpvUpdateParams[1]._type := MPV_RENDER_PARAM_FLIP_Y;
-  mpvUpdateParams[1].Data  := @FFlipY;
   // Rendering runs on the GUI thread: don't let mpv wait there until the
   // frame's display time, it would freeze the interface on every frame.
   FBlockForTargetTime := 0;
-  mpvUpdateParams[2]._type := MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME;
-  mpvUpdateParams[2].Data  := @FBlockForTargetTime;
-  mpvUpdateParams[3]._type := MPV_RENDER_PARAM_INVALID;
-  mpvUpdateParams[3].Data  := NIL;
+  SetUpdateParams(mpvUpdateParams, @mpvfbo, @FFlipY, @FBlockForTargetTime);
 
-  mpv_render_context_set_update_callback(mpvRenderContext^, @LIBMPV_RENDER_EVENT, Self);
+  mpv_render_context_set_update_callback(mpvRenderContext^, @MPVWakerCallback, FWaker.Event);
   Result := True;
 end;
 
@@ -839,7 +917,6 @@ procedure TMPVPlayerRenderGL.Paint;
 var
   fbo: GLint;
   w, h: Integer;
-  args: array[0..1] of PChar;
 begin
   // GUI thread, inside the control's paint event
   EnterCriticalSection(FLock);
@@ -881,6 +958,9 @@ begin
   // nothing was drawn (bad parameters or context): don't present garbage
   if mpv_render_context_render(mpvRenderContext^, Pmpv_render_param(@mpvUpdateParams[0])) < 0 then
     Exit;
+  {$IFDEF BGLCONTROLS}
+  DoDraw; // before, OnDraw was only called by the render thread
+  {$ENDIF}
 
   {$IFNDEF LCLGTK3}
   // qt5/qt6: double buffered GLX window that nobody else presents
@@ -893,6 +973,36 @@ end;
 {$ENDIF}
 
 // -----------------------------------------------------------------------------
+
+{$IFDEF BGLCONTROLS}
+// the GL control's context is current and mpv's frame is drawn
+procedure TMPVPlayerRenderGL.DoDraw;
+var
+  e: TMPVPlayerDrawEvent;
+begin
+  EnterCriticalSection(FDrawLock);
+  e := FOnDraw;
+  LeaveCriticalSection(FDrawLock);
+  if not Assigned(e) then Exit;
+  {$IFDEF MPVGL_MAINTHREAD}
+  BGLViewPort(FGL.ClientWidth, FGL.ClientHeight);
+  {$ELSE}
+  BGLViewPort(FThread.FGL.ClientWidth, FThread.FGL.ClientHeight);
+  {$ENDIF}
+  e(DrawSender, BGLCanvas);
+end;
+
+// -----------------------------------------------------------------------------
+
+procedure TMPVPlayerRenderGL.SetOnDraw(const AValue: TMPVPlayerDrawEvent);
+begin
+  EnterCriticalSection(FDrawLock);
+  FOnDraw := AValue;
+  LeaveCriticalSection(FDrawLock);
+end;
+
+// -----------------------------------------------------------------------------
+{$ENDIF}
 
 function TMPVPlayerRenderGL.GetRenderActive: Boolean;
 begin

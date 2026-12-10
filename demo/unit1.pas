@@ -61,40 +61,40 @@ procedure TForm1.Button1Click(Sender: TObject);
 begin
   od.Execute;
 
-  mpv.Play(od.FileName);
+  mpv.Core.Play(od.FileName);
 
-  if mpv.Error <> 0 then
-    memo1.Lines.add('mpv error: ' + inttostr(mpv.Error));
+  if mpv.Core.Error <> 0 then
+    memo1.Lines.add('mpv error: ' + inttostr(mpv.Core.Error));
 end;
 
 procedure TForm1.Button2Click(Sender: TObject);
 begin
-  mpv.Pause;
+  mpv.Core.Pause;
 end;
 
 procedure TForm1.Button3Click(Sender: TObject);
 begin
-  mpv.stop;
+  mpv.Core.stop;
 end;
 
 procedure TForm1.Button4Click(Sender: TObject);
 begin
-  mpv.ShowText(Caption);
+  mpv.Core.ShowText(Caption);
 end;
 
 procedure TForm1.Button5Click(Sender: TObject);
 begin
-  mpv.Play('http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4');
+  mpv.Core.Play('http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4');
 end;
 
 procedure TForm1.Button6Click(Sender: TObject);
 begin
-  mpv.Close;
+  mpv.Core.Close;
 end;
 
 procedure TForm1.FormCreate(Sender: TObject);
 begin
-  if not mpv.IsLibMPVAvailable then
+  if not mpv.Core.IsLibMPVAvailable then
     ShowMessage('Please install libmpv ;)');
 
   //mpv.RendererMode := rmEmbedding;
@@ -113,14 +113,14 @@ end;
 
 procedure TForm1.mpvFileLoaded(Sender: TObject);
 begin
-  TrackBar1.Max := mpv.GetMediaLenInMs;
+  TrackBar1.Max := mpv.Core.GetMediaLenInMs;
   Label2.Caption := inttostr(TrackBar1.Max) + 'ms';
 
   Memo1.Lines.Add('File loaded');
-  Memo1.Lines.Add('Video Width: ' + IntToStr(mpv.GetVideoWidth));
-  Memo1.Lines.Add('Video Height: ' + IntToStr(mpv.GetVideoHeight));
-  Memo1.Lines.Add('Video Total Frames: ' + IntToStr(mpv.GetVideoTotalFrames));
-  Memo1.Lines.Add('Video FPS: ' + FloatToStr(mpv.GetVideoFPS));
+  Memo1.Lines.Add('Video Width: ' + IntToStr(mpv.Core.GetVideoWidth));
+  Memo1.Lines.Add('Video Height: ' + IntToStr(mpv.Core.GetVideoHeight));
+  Memo1.Lines.Add('Video Total Frames: ' + IntToStr(mpv.Core.GetVideoTotalFrames));
+  Memo1.Lines.Add('Video FPS: ' + FloatToStr(mpv.Core.GetVideoFPS));
 end;
 
 procedure TForm1.mpvLogMessage(ASender: TObject; APrefix, ALevel, AText: String

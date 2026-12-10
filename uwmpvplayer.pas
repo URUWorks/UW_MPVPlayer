@@ -8,7 +8,9 @@ unit UWMPVPlayer;
 interface
 
 uses
-  MPVPlayer, MPVPlayer.SceneDetect, LazarusPackageIntf;
+  MPVPlayer, MPVPlayer.Core, MPVPlayer.SceneDetect, MPVPlayer.Extended, 
+  MPVPlayer.Filters, MPVPlayer.RenderGL, libMPV.Client, libMPV.Render, 
+  libMPV.Render_gl, LazarusPackageIntf;
 
 implementation
 

@@ -102,6 +102,19 @@ type
 
   { TMPVSceneDetector }
 
+  // the settings of a detection; the thread works on its own copy
+  TMPVSceneDetectOptions = record
+    MinScore   : Double;
+    Ratio      : Double;
+    Window     : Double;
+    Gradual    : Boolean;
+    GradualMin : Double;
+    Crop       : TRect;
+    Width      : Integer;
+    Height     : Integer;
+    HWDec      : String;
+  end;
+
   TMPVSceneDetector = class
   private
     FThread     : TThread;
@@ -115,15 +128,7 @@ type
     FSpan       : Integer;
     FFrameCount : Integer;
     FLibFileName: String;
-    FMinScore   : Double;
-    FRatio      : Double;
-    FWindow     : Double;
-    FGradual    : Boolean;
-    FGradualMin : Double;
-    FCrop       : TRect;
-    FWidth      : Integer;
-    FHeight     : Integer;
-    FHWDec      : String;
+    FOpt        : TMPVSceneDetectOptions;
     FOnFinished : TNotifyEvent;
     procedure DoFinished;
     procedure SetFrames(const AFrames: TMPVSceneFrames; const ASpan: Integer);
@@ -177,25 +182,25 @@ type
     property ErrorText  : String                read GetErrorText;
     property FrameCount : Integer               read GetFrameCount;
     // minimum score (mean difference per pixel) for a cut, 6 by default
-    property MinScore   : Double  read FMinScore write FMinScore;
+    property MinScore   : Double  read FOpt.MinScore write FOpt.MinScore;
     // how many times the score must be over the next one in the window, 2 by default
-    property Ratio      : Double  read FRatio    write FRatio;
+    property Ratio      : Double  read FOpt.Ratio    write FOpt.Ratio;
     // half the window in seconds, 0.25 by default
-    property Window     : Double  read FWindow   write FWindow;
+    property Window     : Double  read FOpt.Window   write FOpt.Window;
     // also dissolves and fades, True by default
-    property Gradual    : Boolean read FGradual  write FGradual;
+    property Gradual    : Boolean read FOpt.Gradual  write FOpt.Gradual;
     // minimum G for a dissolve, 25 by default
-    property GradualMinScore: Double read FGradualMin write FGradualMin;
+    property GradualMinScore: Double read FOpt.GradualMin write FOpt.GradualMin;
     // the part of the video to analyse, in decoded video pixels (e.g. the
     // player's GetVideoCrop or DetectVideoCrop, without the black bars:
     // subtitles burnt into them aren't taken as changes). Empty = all
-    property Crop       : TRect   read FCrop     write FCrop;
+    property Crop       : TRect   read FOpt.Crop     write FOpt.Crop;
     // size of the analysed image, 48x27 by default (at least 40x8)
-    property Width      : Integer read FWidth    write FWidth;
-    property Height     : Integer read FHeight   write FHeight;
+    property Width      : Integer read FOpt.Width    write FOpt.Width;
+    property Height     : Integer read FOpt.Height   write FOpt.Height;
     // mpv's "hwdec" for the detection ("no" by default, "auto-copy-safe" can
     // be faster with big videos)
-    property HWDec      : String  read FHWDec    write FHWDec;
+    property HWDec      : String  read FOpt.HWDec    write FOpt.HWDec;
     // called in the main thread when the detection ends (done, cancelled or error)
     property OnFinished : TNotifyEvent read FOnFinished write FOnFinished;
   end;
@@ -249,15 +254,7 @@ type
   private
     FOwner      : TMPVSceneDetector;
     FFileName   : String;
-    FMinScore   : Double;
-    FRatio      : Double;
-    FWindow     : Double;
-    FGradual    : Boolean;
-    FGradualMin : Double;
-    FCrop       : TRect;
-    FWidth      : Integer;
-    FHeight     : Integer;
-    FHWDec      : String;
+    FOpt        : TMPVSceneDetectOptions;
     FWake       : PRTLEvent;
     FCancel     : Boolean;
     FHandle     : Pmpv_handle;
@@ -518,15 +515,7 @@ begin
   FreeOnTerminate := False;
   FOwner      := AOwner;
   FFileName   := AFileName;
-  FMinScore   := AOwner.FMinScore;
-  FRatio      := AOwner.FRatio;
-  FWindow     := AOwner.FWindow;
-  FGradual    := AOwner.FGradual;
-  FGradualMin := AOwner.FGradualMin;
-  FCrop       := AOwner.FCrop;
-  FWidth      := AOwner.FWidth;
-  FHeight     := AOwner.FHeight;
-  FHWDec      := AOwner.FHWDec;
+  FOpt        := AOwner.FOpt; // a copy: the thread doesn't read the detector
   FWake       := RTLEventCreate;
   FCancel     := False;
   FHandle     := NIL;
@@ -628,7 +617,7 @@ begin
   Opt('keepaspect', 'no');     // fill the whole target, no black bars
   Opt('deinterlace', 'no');
   Opt('video-rotate', 'no');   // the rows under the image must stay there
-  Opt('hwdec', FHWDec);
+  Opt('hwdec', FOpt.HWDec);
   Opt('vd-lavc-threads', '0');
   Opt('vd-lavc-skiploopfilter', 'all'); // faster, enough for this
   Opt('vd-lavc-fast', 'yes');
@@ -639,13 +628,13 @@ begin
   // can't be used, mpv already has the next frame queued when this one is
   // rendered, so it's often one or two frames ahead
   // (without the black bars first, if there's a crop)
-  if FCrop.IsEmpty then
+  if FOpt.Crop.IsEmpty then
     cropF := ''
   else
-    cropF := Format('crop=%d:%d:%d:%d,', [FCrop.Width, FCrop.Height, FCrop.Left, FCrop.Top]);
+    cropF := Format('crop=%d:%d:%d:%d,', [FOpt.Crop.Width, FOpt.Crop.Height, FOpt.Crop.Left, FOpt.Crop.Top]);
   Opt('vf', Format('lavfi=[%sscale=%d:%d:flags=area,setsar=1,format=gbrp,split[img][r];' +
     '[r]crop=%d:2:0:0,geq=r=''%s'':g=''%s'':b=''%s''[rows];[img][rows]vstack]',
-    [cropF, FWidth, FHeight, FWidth, Rows, Rows, Rows]));
+    [cropF, FOpt.Width, FOpt.Height, FOpt.Width, Rows, Rows, Rows]));
 
   if mpv_initialize(FHandle^) < 0 then
   begin
@@ -727,10 +716,10 @@ var
     x: Integer;
   begin
     Result := 0;
-    for x := Min(ABits, FWidth)-1 downto 0 do
+    for x := Min(ABits, FOpt.Width)-1 downto 0 do
     begin
       Result := Result shl 1;
-      if buf[(ARow * FWidth + x) * 4] >= 128 then
+      if buf[(ARow * FOpt.Width + x) * 4] >= 128 then
         Result := Result or 1;
     end;
   end;
@@ -802,16 +791,17 @@ begin
       Exit;
     end;
 
-    pixels := FWidth * FHeight;
-    fd := TFrameDiff.Create(FWidth, FHeight);
-    SetLength(buf, FWidth * (FHeight + 2) * 4);
+    pixels := FOpt.Width * FOpt.Height;
+    fd := TFrameDiff.Create(FOpt.Width, FOpt.Height);
+    buf := NIL;
+    SetLength(buf, FOpt.Width * (FOpt.Height + 2) * 4);
     for i := 0 to RingSize-1 do
       for k := 0 to 2 do
         SetLength(planes[i][k], pixels);
 
-    size[0] := FWidth;
-    size[1] := FHeight + 2;
-    stride  := FWidth * 4;
+    size[0] := FOpt.Width;
+    size[1] := FOpt.Height + 2;
+    stride  := FOpt.Width * 4;
     block   := 0;
     params[0]._type := MPV_RENDER_PARAM_SW_SIZE;
     params[0].data  := @size[0];
@@ -881,12 +871,12 @@ begin
         if rc_render(FRender^, @params[0]) < 0 then
           Continue;
 
-        frameNo := ReadRow(FHeight + 1, 31);
+        frameNo := ReadRow(FOpt.Height + 1, 31);
         // a redraw of the same frame, not a new one
         if frameNo = lastNo then
           Continue;
         lastNo := frameNo;
-        t := ReadRow(FHeight, 52) / 1000000;
+        t := ReadRow(FOpt.Height, 52) / 1000000;
         // the times must go forward: if they don't, the rows aren't there
         // (the filter chain failed and mpv is playing without it)
         if (n > 0) and (t <= last) then
@@ -953,7 +943,7 @@ begin
         Emit(k, n-1);
       FOwner.SetPosition(last, dur, n);
       SetLength(FFrames, FCount);
-      cuts := TMPVSceneDetector.FindCuts(FFrames, span, FMinScore, FRatio, FWindow, FGradual, FGradualMin);
+      cuts := TMPVSceneDetector.FindCuts(FFrames, span, FOpt.MinScore, FOpt.Ratio, FOpt.Window, FOpt.Gradual, FOpt.GradualMin);
       FOwner.SetFrames(FFrames, span);
       FOwner.SetResult(sdsDone, cuts, '');
     end;
@@ -988,15 +978,15 @@ begin
   FSpan        := 0;
   FFrameCount  := 0;
   FLibFileName := ALibFileName;
-  FMinScore    := 6;
-  FRatio       := 2;
-  FWindow      := 0.25;
-  FGradual     := True;
-  FGradualMin  := 25;
-  FCrop        := Rect(0, 0, 0, 0);
-  FWidth       := 48;
-  FHeight      := 27;
-  FHWDec       := 'no';
+  FOpt.MinScore    := 6;
+  FOpt.Ratio       := 2;
+  FOpt.Window      := 0.25;
+  FOpt.Gradual     := True;
+  FOpt.GradualMin  := 25;
+  FOpt.Crop        := Rect(0, 0, 0, 0);
+  FOpt.Width       := 48;
+  FOpt.Height      := 27;
+  FOpt.HWDec       := 'no';
   FOnFinished  := NIL;
 end;
 
@@ -1033,7 +1023,7 @@ begin
   end;
 
   // the image must be wide enough for the time row (40 bits, 12 days in us)
-  if (FWidth < 40) or (FHeight < 8) or (FRatio < 1) or (FWindow <= 0) then Exit;
+  if (FOpt.Width < 40) or (FOpt.Height < 8) or (FOpt.Ratio < 1) or (FOpt.Window <= 0) then Exit;
   if Load_libMPV(FLibFileName) <> MPV_ERROR_SUCCESS then Exit;
 
   EnterCriticalSection(FLock);
@@ -1170,9 +1160,9 @@ begin
   end;
   if Length(f) = 0 then Exit;
 
-  FMinScore := AMinScore;
-  FRatio    := ARatio;
-  c := FindCuts(f, span, AMinScore, ARatio, FWindow, FGradual, FGradualMin);
+  FOpt.MinScore := AMinScore;
+  FOpt.Ratio    := ARatio;
+  c := FindCuts(f, span, AMinScore, ARatio, FOpt.Window, FOpt.Gradual, FOpt.GradualMin);
   EnterCriticalSection(FLock);
   try
     FCuts := c;

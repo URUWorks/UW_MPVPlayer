@@ -44,3 +44,97 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: pwsh -File .github/workflows/make.ps1
+
+  # the widgetsets the main build doesn't compile (gtk3 and qt5 take the
+  # main-thread OpenGL renderer, MPVGL_MAINTHREAD)
+  widgetsets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ws:
+          - gtk3
+          - qt5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build the package for ${{ matrix.ws }}
+        shell: bash
+        run: |
+          sudo bash -c 'apt-get update; apt-get install -y lazarus libgl-dev libgtk-3-dev lcl-qt5 libqt5pas-dev' >/dev/null
+          # lazbuild builds the LCL of the widgetset in the system's Lazarus
+          sudo lazbuild -B --ws=${{ matrix.ws }} uwmpvplayer.lpk
+
+  # tests/run.sh: the core without the LCL, the player (form streaming,
+  # OpenGL) and the scene detector, with libmpv in Xvfb; with the defines as
+  # they are and with the optional ones on
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ws: gtk2
+            defines: default
+          - ws: gtk2
+            defines: extended
+          - ws: gtk3
+            defines: default
+          - ws: qt5
+            defines: default
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install
+        shell: bash
+        run: |
+          sudo bash -c 'apt-get update; apt-get install -y lazarus libgl-dev libgtk2.0-dev libgtk-3-dev lcl-qt5 libqt5pas-dev libmpv-dev libgl1-mesa-dri ffmpeg xvfb' >/dev/null
+
+      - name: Optional defines on
+        if: matrix.defines == 'extended'
+        shell: bash
+        run: |
+          sed -i 's/^{\.\$DEFINE ENABLE_EXT_\(EVENTS\|STATUS\|EQUALIZER\)}/{$DEFINE ENABLE_EXT_\1}/' MPVPlayer.inc
+          grep DEFINE MPVPlayer.inc
+
+      - name: LCL for ${{ matrix.ws }}
+        if: matrix.ws != 'gtk2'
+        shell: bash
+        # lazbuild builds the LCL of the widgetset in the system's Lazarus
+        run: sudo lazbuild -B --ws=${{ matrix.ws }} uwmpvplayer.lpk
+
+      - name: Run the tests (${{ matrix.ws }}, ${{ matrix.defines }})
+        shell: bash
+        env:
+          LCL_WS: ${{ matrix.ws }}
+        run: bash tests/run.sh
+
+  # the optional renderers: BGLControls (BGRABitmap from GitHub) and SDL2
+  # (tests/optional/sdl2lib.pas stands in for pl_SDL2)
+  optional:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install
+        shell: bash
+        run: |
+          sudo bash -c 'apt-get update; apt-get install -y lazarus libgl-dev libgtk2.0-dev libmpv-dev libsdl2-dev libgl1-mesa-dri ffmpeg xvfb' >/dev/null
+          git clone --depth 1 https://github.com/bgrabitmap/bgrabitmap.git "$RUNNER_TEMP/bgrabitmap"
+          lazbuild --add-package-link "$RUNNER_TEMP/bgrabitmap/bgrabitmap/bgrabitmappack.lpk"
+          lazbuild --add-package-link "$RUNNER_TEMP/bgrabitmap/bglcontrols/bglcontrols.lpk"
+
+      - name: Run the tests with the optional renderers
+        shell: bash
+        env:
+          MPV_OPTIONAL: bgl,sdl,sdlmain
+        run: bash tests/run.sh

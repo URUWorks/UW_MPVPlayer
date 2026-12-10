@@ -70,7 +70,7 @@ type
 
 const
 
-  TMPVPlayerVideoFiltersInfo : array[0..10] of TMPVPlayerFilterInfo =
+  TMPVPlayerVideoFiltersInfo : array[TMPVPlayerVideoFilter] of TMPVPlayerFilterInfo =
   (
     // vfHFlip
     (Name: 'hflip'; Params: ''),
@@ -96,7 +96,7 @@ const
     (Name: 'oscilloscope'; Params: 'x=0.5:y=0:s=1')
   );
 
-  TMPVPlayerAudioFiltersInfo : array[0..5] of TMPVPlayerFilterInfo =
+  TMPVPlayerAudioFiltersInfo : array[TMPVPlayerAudioFilter] of TMPVPlayerFilterInfo =
   (
     // afDialoguenhance
     (Name: 'dialoguenhance'; Params: ''),

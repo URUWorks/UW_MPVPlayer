@@ -11,9 +11,12 @@
       <SearchPaths>
         <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
       </SearchPaths>
+      <Other>
+        <CustomOptions Value="-vm5024"/>
+      </Other>
     </CompilerOptions>
     <Description Value="MPVPlayer for Lazarus"/>
-    <Version Major="2" Minor="5"/>
+    <Version Major="2" Minor="7"/>
     <Files>
       <Item>
         <Filename Value="MPVPlayer.pas"/>
@@ -21,8 +24,61 @@
         <UnitName Value="MPVPlayer"/>
       </Item>
       <Item>
+        <Filename Value="MPVPlayer.Core.pas"/>
+        <UnitName Value="MPVPlayer.Core"/>
+      </Item>
+      <Item>
         <Filename Value="MPVPlayer.SceneDetect.pas"/>
         <UnitName Value="MPVPlayer.SceneDetect"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.Extended.pas"/>
+        <UnitName Value="MPVPlayer.Extended"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.Filters.pas"/>
+        <UnitName Value="MPVPlayer.Filters"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.RenderGL.pas"/>
+        <UnitName Value="MPVPlayer.RenderGL"/>
+      </Item>
+      <Item>
+        <Filename Value="libMPV.Client.pas"/>
+        <UnitName Value="libMPV.Client"/>
+      </Item>
+      <Item>
+        <Filename Value="libMPV.Render.pas"/>
+        <UnitName Value="libMPV.Render"/>
+      </Item>
+      <Item>
+        <Filename Value="libMPV.Render_gl.pas"/>
+        <UnitName Value="libMPV.Render_gl"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.RenderSDL.pas"/>
+        <UnitName Value="MPVPlayer.RenderSDL"/>
+        <AddToUsesPkgSection Value="False"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.inc"/>
+        <Type Value="Include"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.Core.Tracks.inc"/>
+        <Type Value="Include"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.Core.Text.inc"/>
+        <Type Value="Include"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.Core.Filters.inc"/>
+        <Type Value="Include"/>
+      </Item>
+      <Item>
+        <Filename Value="MPVPlayer.Core.Equalizer.inc"/>
+        <Type Value="Include"/>
       </Item>
     </Files>
     <RequiredPkgs>

@@ -1,0 +1,10 @@
+object frmMain: TfrmMain
+  object MPV: TMPVPlayer
+    Left = 0
+    OnClick = MPVClick
+    RendererMode = rmEmbedding
+    Core.AutoStartPlayback = True
+    Core.LogLevel = llStatus
+    Core.OnTimeChanged = MPVTimeChanged
+  end
+end

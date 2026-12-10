@@ -28,3 +28,19 @@ lib/
 
 # Application bundle for Mac OS
 *.app/
+
+# binaries without extension (Linux/macOS)
+demo/project1
+tools/scenedetect-bench/scenedetect_bench
+tools/migrate-2.7/migrate27
+tests/media/
+tests/core/coretest
+tests/gui/guitest
+tests/gui/build.log
+tools/scenedetect-bench/build.log
+tests/optional/bgltest
+tests/optional/sdltest
+tests/optional/build-*.log
+tests/optional/sdltest-main
+tools/migrate-2.7/migrate27.lps
+tests/migrate/build.log

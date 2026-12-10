@@ -782,7 +782,13 @@ uses
 
 // -----------------------------------------------------------------------------
 
-procedure UnInitialize_libMPV_Render;
+var
+  // every Initialize_libMPV_Render that returned True holds a reference: the
+  // functions are cleared only when the last user releases them (before, the
+  // first renderer freed cleared them for every other player still rendering)
+  GRenderRefCount: Integer = 0;
+
+procedure ClearRenderFunctions;
 begin
   mpv_render_context_create := NIL;
   mpv_render_context_set_parameter := NIL;
@@ -796,9 +802,24 @@ end;
 
 // -----------------------------------------------------------------------------
 
+procedure UnInitialize_libMPV_Render;
+begin
+  if GRenderRefCount <= 0 then Exit;
+  Dec(GRenderRefCount);
+  if GRenderRefCount = 0 then
+    ClearRenderFunctions;
+end;
+
+// -----------------------------------------------------------------------------
+
 function Initialize_libMPV_Render(const ALibHandle: TLibHandle): Boolean;
 begin
-  if Is_libMPV_Render_Initialized(ALibHandle) then Exit(True);
+  // GUI thread only (the renderers are created and freed there)
+  if Is_libMPV_Render_Initialized(ALibHandle) then
+  begin
+    Inc(GRenderRefCount);
+    Exit(True);
+  end;
 
   Result := False;
   if ALibHandle = dynlibs.NilHandle then Exit;
@@ -814,10 +835,11 @@ begin
 
   if not Is_libMPV_Render_Initialized(ALibHandle) then
   begin
-    UnInitialize_libMPV_Render;
+    ClearRenderFunctions;
     Exit;
   end;
 
+  Inc(GRenderRefCount);
   Result := True;
 end;
 

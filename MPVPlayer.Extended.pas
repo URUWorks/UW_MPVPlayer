@@ -25,7 +25,7 @@ unit MPVPlayer.Extended;
 interface
 
 uses
-  Classes, SysUtils, Math, Graphics, MPVPlayer, libMPV.Client;
+  Classes, SysUtils, Math, Graphics, MPVPlayer.Core, libMPV.Client;
 
 // -----------------------------------------------------------------------------
 
@@ -66,16 +66,11 @@ const
   CACHE_TYPE_INTERNET = 2;
   CACHE_TYPE_NETWORK = 3;
 
-  { Frecuencias del equalizador de 10 bandas en Hz }
-
-  MPV_EQ_FREQUENCIES: array[0..9] of Integer =
-    (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000);
-
 { Subtítulos }
 
 procedure MPVSetSubBold(const ACore: TMPVCore; const AValue: Boolean);
 procedure MPVSetSubItalic(const ACore: TMPVCore; const AValue: Boolean);
-procedure MPVSetSubOutlineColor(const ACore: TMPVCore; const AValue: String); // '#RRGGBB' o '&HBBGGRR&' según convención mpv
+procedure MPVSetSubOutlineColor(const ACore: TMPVCore; const AValue: String); // '#RRGGBB' o '#AARRGGBB' (TColorToMPVColor)
 procedure MPVSetSubOutlineSize(const ACore: TMPVCore; const AValue: Double);
 procedure MPVSetSubPosition(const ACore: TMPVCore; const AValue: Integer); // 0=arriba, 100=abajo
 procedure MPVSetSubEncoding(const ACore: TMPVCore; const AValue: String);
@@ -156,7 +151,7 @@ end;
 procedure MPVSetSubOutlineColor(const ACore: TMPVCore; const AValue: String);
 begin
   if not Assigned(ACore) then Exit;
-  ACore.mpv_set_option_string_('sub-border-color=' + AValue);
+  ACore.mpv_set_option_string_('sub-outline-color=' + AValue); // sub-border-color before mpv 0.39 (the core retries)
 end;
 
 // -----------------------------------------------------------------------------
@@ -164,7 +159,7 @@ end;
 procedure MPVSetSubOutlineSize(const ACore: TMPVCore; const AValue: Double);
 begin
   if not Assigned(ACore) then Exit;
-  ACore.mpv_set_property_double('sub-border-size', AValue);
+  ACore.mpv_set_property_double('sub-outline-size', AValue); // sub-border-size before mpv 0.39
 end;
 
 // -----------------------------------------------------------------------------
@@ -283,7 +278,10 @@ end;
 procedure MPVSetDeinterlaceAlg(const ACore: TMPVCore; const AAlgorithm: String);
 begin
   if not Assigned(ACore) then Exit;
-  ACore.mpv_command_(['vf-add', AAlgorithm]); // p.ej. 'yadif' o 'bwdif'
+  // labeled entry of the core's filter chain: calling it again replaces the
+  // filter (before, every call added one more), '' removes it, and
+  // SetVideoFilters keeps it
+  ACore.SetVideoFilterEntry('deint', AAlgorithm); // p.ej. 'yadif' o 'bwdif'
 end;
 
 // -----------------------------------------------------------------------------
@@ -313,7 +311,10 @@ begin
   if not Assigned(ACore) then Exit;
   case ASourceType of
     CACHE_TYPE_DVD:
-      ACore.mpv_set_option_string_('cache-secs=10');
+      if ASeconds > 0 then
+        ACore.mpv_set_option_string_('cache-secs=' + IntToStr(ASeconds))
+      else
+        ACore.mpv_set_option_string_('cache-secs=10');
     CACHE_TYPE_INTERNET,
     CACHE_TYPE_NETWORK:
       ACore.mpv_set_option_string_('cache-secs=' + IntToStr(ASeconds));
@@ -330,7 +331,7 @@ end;
 
 function MPVGetVideoInfo(const ACore: TMPVCore): TMPVVideoInfo;
 begin
-  FillChar(Result, SizeOf(Result), 0);
+  Result := Default(TMPVVideoInfo);
   if not Assigned(ACore) or not ACore.Initialized then Exit;
 
   Result.Width   := ACore.GetVideoWidth;
@@ -346,7 +347,7 @@ end;
 
 function MPVGetAudioInfo(const ACore: TMPVCore): TMPVAudioInfo;
 begin
-  FillChar(Result, SizeOf(Result), 0);
+  Result := Default(TMPVAudioInfo);
   if not Assigned(ACore) or not ACore.Initialized then Exit;
 
   Result.Channels   := Round(ACore.mpv_get_property_double('audio-params/channel-count'));
@@ -395,7 +396,7 @@ begin
   H := ACore.mpv_handle;
   if not Assigned(H) then Exit;
 
-  FillChar(Node, SizeOf(Node), 0);
+  Node := Default(mpv_node);
   if not Assigned(mpv_get_property) then Exit;
   if mpv_get_property(H^, 'audio-device-list', MPV_FORMAT_NODE, @Node) <> MPV_ERROR_SUCCESS then
     Exit;
@@ -445,10 +446,12 @@ end;
 procedure MPVSetAudioNormalize(const ACore: TMPVCore; const AEnable: Boolean);
 begin
   if not Assigned(ACore) then Exit;
+  // before, "af=loudnorm" / "af=" removed every other audio filter
+  // (equalizer, SetAudioFilters)
   if AEnable then
-    ACore.mpv_set_option_string_('af=loudnorm')
+    ACore.SetAudioFilterEntry('norm', 'loudnorm')
   else
-    ACore.mpv_set_option_string_('af=');
+    ACore.SetAudioFilterEntry('norm', '');
 end;
 
 // -----------------------------------------------------------------------------
