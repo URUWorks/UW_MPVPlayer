@@ -780,6 +780,9 @@ var
   end;
 
 begin
+  // libmpv expects the floating point exceptions masked (as in C); its
+  // threads, started here, inherit the mask (see MPVMaskFPU of MPVPlayer.Core)
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
   cuts   := NIL;
   failed := False;
   fd     := NIL;
