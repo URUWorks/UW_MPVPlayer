@@ -122,6 +122,36 @@ type
 
 implementation
 
+uses
+  Math;
+
+// -----------------------------------------------------------------------------
+
+// the render calls with the floating point exceptions masked (MPVMaskFPU):
+// in the GUI thread they aren't
+function MaskedRenderCreate(var ARes: Pmpv_render_context; var AMPV: mpv_handle; AParams: Pmpv_render_param): cint;
+var
+  fpu: TFPUExceptionMask;
+begin
+  fpu := MPVMaskFPU;
+  try
+    Result := mpv_render_context_create(ARes, AMPV, AParams);
+  finally
+    MPVRestoreFPU(fpu);
+  end;
+end;
+
+function MaskedRender(var ACtx: mpv_render_context; AParams: Pmpv_render_param): cint;
+var
+  fpu: TFPUExceptionMask;
+begin
+  fpu := MPVMaskFPU;
+  try
+    Result := mpv_render_context_render(ACtx, AParams);
+  finally
+    MPVRestoreFPU(fpu);
+  end;
+end;
 var
   // SDL2LIB_Initialize/Finalize load and unload the library: once for all players
   GSDLLibCount: Integer = 0;
@@ -187,7 +217,7 @@ begin
   mpvRenderParams[2]._type := MPV_RENDER_PARAM_INVALID;
   mpvRenderParams[2].Data  := NIL;
 
-  FError := mpv_render_context_create(RenderContext, AMPV^, Pmpv_render_param(@mpvRenderParams[0]));
+  FError := MaskedRenderCreate(RenderContext, AMPV^, Pmpv_render_param(@mpvRenderParams[0]));
   if FError <> MPV_ERROR_SUCCESS then
   begin
     RenderContext := NIL;
@@ -284,7 +314,7 @@ begin
 
   sdlStride := pitch;
   mpvUpdateParams[3].Data := pixels;
-  FError := mpv_render_context_render(RenderContext^, Pmpv_render_param(@mpvUpdateParams[0]));
+  FError := MaskedRender(RenderContext^, Pmpv_render_param(@mpvUpdateParams[0]));
 
   SDL_UnlockTexture(sdlTexture);
   SDL_RenderCopy(sdlRenderer, sdlTexture, NIL, NIL);
@@ -352,6 +382,7 @@ end;
 
 procedure TMPVPlayerRenderThread.Execute;
 begin
+  MPVMaskFPU; // libmpv renders here (see MPVMaskFPU)
   // created here, used and freed here
   IsRenderActive := FOutput.Init(FHandle, mpvHandle, True, @LIBMPV_RENDER_EVENT, Owner);
   RTLEventSetEvent(ReadyEvent);
@@ -490,7 +521,11 @@ end;
 initialization
   InitCriticalSection(GSDLLibLock);
 
+// -----------------------------------------------------------------------------
+
 finalization
   DoneCriticalSection(GSDLLibLock);
+
+// -----------------------------------------------------------------------------
 
 end.
