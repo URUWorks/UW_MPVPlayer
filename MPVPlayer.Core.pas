@@ -590,6 +590,7 @@ const
   PM_NOREMOVE       = $0000;
   PM_QS_SENDMESSAGE = QS_SENDMESSAGE shl 16;
   WAIT_OBJECT_0     = 0;
+  WAIT_OBJECT_1     = 1; // WAIT_OBJECT_0 + nCount: a message arrived
   INFINITE_WAIT     = $FFFFFFFF;
 
 type
@@ -632,8 +633,16 @@ begin
 end;
 
 procedure TMPVDestroyThread.Execute;
+var
+  fpu: TFPUExceptionMask;
 begin
-  mpv_terminate_destroy(FHandle^);
+  // mpv's code runs in this thread: with the exceptions masked (MPVMaskFPU)
+  fpu := MPVMaskFPU;
+  try
+    mpv_terminate_destroy(FHandle^);
+  finally
+    MPVRestoreFPU(fpu);
+  end;
 end;
 {$ENDIF}
 
@@ -663,7 +672,9 @@ begin
     H := T.Handle;
     // the ones already waiting, then each new one until the thread ends
     PeekMessageW(Msg, 0, 0, 0, PM_NOREMOVE or PM_QS_SENDMESSAGE);
-    while MsgWaitForMultipleObjects(1, @H, False, INFINITE_WAIT, QS_SENDMESSAGE) <> WAIT_OBJECT_0 do
+    // only while new sent messages arrive: the thread ended (WAIT_OBJECT_0)
+    // or the wait failed (WAIT_FAILED, it would loop forever): WaitFor
+    while MsgWaitForMultipleObjects(1, @H, False, INFINITE_WAIT, QS_SENDMESSAGE) = WAIT_OBJECT_1 do
       // dispatches the sent messages, removes nothing from the queue
       PeekMessageW(Msg, 0, 0, 0, PM_NOREMOVE or PM_QS_SENDMESSAGE);
     T.WaitFor;
@@ -871,6 +882,7 @@ end;
 procedure TMPVCore.DestroyHandle;
 var
   QuitArgs: array[0..1] of PChar;
+  H: Pmpv_handle;
 begin
   // the handle of a failed Initialize, or of a session that is closing
   if not Assigned(FMPV_HANDLE) then Exit;
@@ -887,6 +899,13 @@ begin
   if Assigned(mpv_unobserve_property) then
     mpv_unobserve_property(FMPV_HANDLE^, 0);
 
+  // nobody uses it from here: on Windows the GUI thread answers messages
+  // while mpv is destroyed (see TerminateDestroy), and their handlers may call
+  // the core (mpv_set_option_string_ checks only the handle) or even start a
+  // new session (Initialize), whose handle must not be cleared afterwards
+  H := FMPV_HANDLE;
+  FMPV_HANDLE := NIL;
+
   if FRenderStuck then
   begin
     // the render thread didn't end and its render context was not freed:
@@ -898,12 +917,10 @@ begin
     QuitArgs[0] := 'quit';
     QuitArgs[1] := NIL;
     if Assigned(mpv_command_async) then
-      mpv_command_async(FMPV_HANDLE^, 0, PPChar(@QuitArgs[0]));
+      mpv_command_async(H^, 0, PPChar(@QuitArgs[0]));
   end
   else if Assigned(mpv_terminate_destroy) then
-    TerminateDestroy(FMPV_HANDLE);
-
-  FMPV_HANDLE := NIL;
+    TerminateDestroy(H);
 end;
 
 // -----------------------------------------------------------------------------
