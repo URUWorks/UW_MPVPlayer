@@ -162,6 +162,7 @@ type
     FVideoCropVF: Boolean;                 // mpv < 0.38: no "video-crop", use vf=crop
     FStartAtPosMs: Integer;
     FPausePosMs: Integer;
+    FDefaultFPS: Double; // GetVideoFPS without video (audio files)
     FFileName: String;
     FMPVFileName: String;
     FYTDLPFileName: String;
@@ -344,6 +345,9 @@ type
     procedure SetVideoCrop(const ARect: TRect);
     procedure ApplyVideoCrop;
     property VideoCrop: TRect read FVideoCrop write SetVideoCrop;
+    // the frame rate of GetVideoFPS (frame steps...) when the media has none,
+    // e.g. an audio file: the app sets the one of its project (23.976 before)
+    property DefaultFPS: Double read FDefaultFPS write FDefaultFPS;
 
     procedure AddOption(const AValue: String);    // 'name=value' or 'name'
     procedure RemoveOption(const AValue: String); // also a default option
@@ -2016,7 +2020,12 @@ begin
     Result := mpv_get_property_double('estimated-vf-fps');
 
   if (Result < EPSILON) then
-    Result := 23.976;
+  begin
+    if FDefaultFPS >= EPSILON then
+      Result := FDefaultFPS
+    else
+      Result := 23.976;
+  end;
 end;
 
 // -----------------------------------------------------------------------------

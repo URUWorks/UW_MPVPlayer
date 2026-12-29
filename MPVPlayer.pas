@@ -46,12 +46,17 @@ type
 
   TMPVPlayerRenderMode = (rmEmbedding, rmOpenGL{$IFDEF SDL2}, rmSDL2{$ENDIF});
   TMPVPlayerRenderFailAction = (rfSwitchToEmbedding, rfNone);
-  TMPVPlayerVideoAspectRatio = (arDefault, ar4_3, ar16_9, ar185_1, ar235_1);
+  // (new ones at the end: the apps save the value as a number)
+  TMPVPlayerVideoAspectRatio = (arDefault, ar4_3, ar16_9, ar185_1, ar235_1, ar166_1, ar175_1, ar239_1);
 
 const
   // value of mpv's video-aspect-override for each TMPVPlayerVideoAspectRatio
   MPV_ASPECT_RATIOS: array[TMPVPlayerVideoAspectRatio] of String =
-    ('-1', '4:3', '16:9', '1.85:1', '2.35:1');
+    ('-1', '4:3', '16:9', '1.85:1', '2.35:1', '1.66:1', '1.75:1', '2.39:1');
+
+  // the order of CycleVideoAspectRatio, from the narrowest to the widest
+  MPV_ASPECT_RATIO_CYCLE: array[0..7] of TMPVPlayerVideoAspectRatio =
+    (arDefault, ar4_3, ar166_1, ar16_9, ar175_1, ar185_1, ar235_1, ar239_1);
 
 type
 
@@ -920,13 +925,20 @@ end;
 
 function TMPVPlayer.CycleVideoAspectRatio: TMPVPlayerVideoAspectRatio;
 var
-  i: Integer;
+  i, c: Integer;
 begin
-  i := Integer(FAspectRatio) + 1;
-  if i > Integer(ar235_1) then
-    i := 0;
+  c := 0;
+  for i := 0 to High(MPV_ASPECT_RATIO_CYCLE) do
+    if MPV_ASPECT_RATIO_CYCLE[i] = FAspectRatio then
+    begin
+      c := i;
+      Break;
+    end;
+  Inc(c);
+  if c > High(MPV_ASPECT_RATIO_CYCLE) then
+    c := 0;
 
-  FAspectRatio := TMPVPlayerVideoAspectRatio(i);
+  FAspectRatio := MPV_ASPECT_RATIO_CYCLE[c];
   SetVideoAspectRatio(FAspectRatio);
   Result := FAspectRatio;
 end;
