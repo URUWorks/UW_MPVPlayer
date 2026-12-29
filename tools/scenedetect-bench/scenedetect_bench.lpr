@@ -153,7 +153,7 @@ begin
     for i := 1 to sl.Count-1 do
     begin
       p.DelimitedText := sl[i];
-      if p.Count < 7 then Exit; // an older cache, without Coverage: read again
+      if p.Count < 8 then Exit; // an older cache, without Coverage or Similarity: read again
       V.Frames[i-1].Time      := StrToFloat(p[0], FS);
       V.Frames[i-1].Score     := StrToFloat(p[1], FS);
       V.Frames[i-1].Gradual   := StrToFloat(p[2], FS);
@@ -161,6 +161,7 @@ begin
       V.Frames[i-1].Luma      := StrToFloat(p[4], FS);
       V.Frames[i-1].Contrast  := StrToFloat(p[5], FS);
       V.Frames[i-1].Coverage  := StrToFloat(p[6], FS);
+      V.Frames[i-1].Similarity := StrToFloat(p[7], FS);
     end;
     Result := True;
   finally
@@ -184,7 +185,7 @@ begin
         sl.Add(FormatFloat('0.000000', Time, FS) + ' ' + FormatFloat('0.000', Score, FS) + ' ' +
           FormatFloat('0.000', Gradual, FS) + ' ' + FormatFloat('0.000', Linearity, FS) + ' ' +
           FormatFloat('0.000', Luma, FS) + ' ' + FormatFloat('0.000', Contrast, FS) + ' ' +
-          FormatFloat('0.000', Coverage, FS));
+          FormatFloat('0.000', Coverage, FS) + ' ' + FormatFloat('0.0000', Similarity, FS));
     sl.SaveToFile(AFileName);
   finally
     sl.Free;
