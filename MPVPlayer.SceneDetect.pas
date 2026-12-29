@@ -130,6 +130,7 @@ type
     FLibFileName: String;
     FOpt        : TMPVSceneDetectOptions;
     FOnFinished : TNotifyEvent;
+    FJoined     : Boolean; // FThread already waited for (see WaitFor)
     procedure DoFinished;
     procedure SetFrames(const AFrames: TMPVSceneFrames; const ASpan: Integer);
     procedure SetResult(const AStatus: TMPVSceneDetectStatus; const ACuts: TDoubleDynArray; const AError: String);
@@ -1001,7 +1002,7 @@ begin
   if Assigned(FThread) then
   begin
     TMPVSceneDetectThread(FThread).Cancel;
-    FThread.WaitFor;
+    WaitFor;
     FreeAndNil(FThread);
     Free_libMPV;
   end;
@@ -1020,7 +1021,7 @@ begin
   // the previous run (already ended)
   if Assigned(FThread) then
   begin
-    FThread.WaitFor;
+    WaitFor;
     FreeAndNil(FThread);
     Free_libMPV;
   end;
@@ -1044,6 +1045,7 @@ begin
   end;
 
   FThread := TMPVSceneDetectThread.Create(Self, AFileName);
+  FJoined := False;
   FThread.Start;
   Result := True;
 end;
@@ -1058,10 +1060,21 @@ end;
 
 // -----------------------------------------------------------------------------
 
+// Only once for each thread: TThread.WaitFor joins the thread
+// (pthread_join) every time it's called, and joining a thread already joined
+// is undefined. The app waits for it when the detection ends and the
+// destructor (and Start) waited again: in macOS the thread id of the joined
+// thread was already reused by a new thread (the thumbnails, started when the
+// shot changes are applied), so the second join waited for that thread, which
+// was waiting in Synchronize for the main thread: a hang closing the window.
+// TThread.Free doesn't join it again (FThreadReaped)
 procedure TMPVSceneDetector.WaitFor;
 begin
-  if Assigned(FThread) then
+  if Assigned(FThread) and not FJoined then
+  begin
     FThread.WaitFor;
+    FJoined := True;
+  end;
 end;
 
 // -----------------------------------------------------------------------------
