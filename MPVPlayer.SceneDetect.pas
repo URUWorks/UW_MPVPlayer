@@ -66,6 +66,12 @@ unit MPVPlayer.SceneDetect;
 // gives a big L. A dissolve is around the frame where G is the highest within
 // +/- s, at least GradualMinScore and with L <= 0.3 G, away from the hard
 // cuts; the change is put at its end, the first frame of the new shot alone.
+// A jump of the light alone (the exposure steps of an optical dissolve, in the
+// opening credits of old films) gives a hard cut score as high as a cut, but
+// the picture is the same: the correlation of the luma of the two frames
+// (Similarity, which ignores gain and offset) is at least SameShot, and so
+// is a flash or a flicker of the light in a shot, while the real cuts measured
+// stay under 0.92. Such a frame is never a hard cut.
 // A fade goes through flat frames (black, white or a single colour): a run of
 // them entered and left gradually is one change, in its middle. Fades in at
 // the start and out at the end of the video are not changes.
@@ -97,6 +103,7 @@ type
     Luma      : Single;   // mean luma, 0..255
     Contrast  : Single;   // standard deviation of the luma
     Coverage  : Single;   // the part of the picture changed at the hard cut score, 0..1
+    Similarity: Single;   // correlation of the luma of that pair (gain and offset apart), 0 if flat
   end;
   TMPVSceneFrames = array of TMPVSceneFrame;
 
@@ -224,6 +231,7 @@ const
   ChangedBlock = 8;     // difference of a block that changed
   FlatBlock    = 3;     // luma deviation of a block without detail (black bars, a plain background)
   FullChange   = 0.9;   // Coverage of a cut that can't be an animation jump
+  SameShot     = 0.965; // Similarity of a jump of the light only (or a flash), not a cut
   StrongScore  = 6;     // times MinScore: a cut of the whole picture that needs only half the Ratio over the window
 
 type
@@ -247,6 +255,7 @@ type
     constructor Create(const AWidth, AHeight: Integer);
     function Diff(const A, B: TPlanes; const AShift: Integer; const ACoverage: PDouble = NIL): Double;
     function Linearity(const A, C, B: TPlanes): Double;
+    function Similarity(const A, B: TPlanes): Double;
   end;
 
   { TMPVSceneDetectThread }
@@ -506,6 +515,48 @@ end;
 
 // -----------------------------------------------------------------------------
 
+// the correlation of the luma of A and B (Pearson: the same picture lighter,
+// darker or with more contrast is 1), the best with B moved up to 1 pixel,
+// without the border. 0 when one of them is almost flat (a fade to black)
+function TFrameDiff.Similarity(const A, B: TPlanes): Double;
+var
+  x, y, dx, dy, i, j, n: Integer;
+  sa, sb, saa, sbb, sab, va, vb, c, av, bv: Double;
+  xi: array of Integer;
+begin
+  Result := 0;
+  if (FW < 3) or (FH < 3) then Exit;
+  n := (FW - 2) * (FH - 2);
+  for dy := -1 to 1 do
+    for dx := -1 to 1 do
+    begin
+      sa := 0; sb := 0; saa := 0; sbb := 0; sab := 0;
+      xi := FX[dx+MaxShift];
+      for y := 1 to FH-2 do
+      begin
+        i := y * FW;
+        j := FY[dy+MaxShift][y];
+        for x := 1 to FW-2 do
+        begin
+          av := A[0][i + x];
+          bv := B[0][j + xi[x]];
+          sa  := sa + av;
+          sb  := sb + bv;
+          saa := saa + av * av;
+          sbb := sbb + bv * bv;
+          sab := sab + av * bv;
+        end;
+      end;
+      va := saa / n - Sqr(sa / n);
+      vb := sbb / n - Sqr(sb / n);
+      if (va < Sqr(FlatBlock)) or (vb < Sqr(FlatBlock)) then Exit(0);
+      c := (sab / n - (sa / n) * (sb / n)) / Sqrt(va * vb);
+      if c > Result then Result := c;
+    end;
+end;
+
+// -----------------------------------------------------------------------------
+
 { TMPVSceneDetectThread }
 
 // -----------------------------------------------------------------------------
@@ -741,7 +792,7 @@ var
   var
     f: TMPVSceneFrame;
     a, bb, ma, mb: Integer;
-    m, cov: Double;
+    m, cov, sim: Double;
   begin
     f.Time     := times[Slot(k)];
     f.Luma     := lumas[Slot(k)];
@@ -749,6 +800,7 @@ var
     // the smallest difference between the frames before k and from k on
     m   := 0;
     cov := 0;
+    sim := 0;
     if k > 0 then
     begin
       m  := MaxDouble;
@@ -762,11 +814,14 @@ var
             ma := a;
             mb := bb;
           end;
-      // how much of the picture that pair changes
+      // how much of the picture that pair changes, and if it's the same
+      // picture with other light
       fd.Diff(planes[Slot(ma)], planes[Slot(mb)], MaxShift, @cov);
+      sim := fd.Similarity(planes[Slot(ma)], planes[Slot(mb)]);
     end;
-    f.Score    := m;
-    f.Coverage := cov;
+    f.Score      := m;
+    f.Coverage   := cov;
+    f.Similarity := sim;
     if (k - span >= 0) and (k + span <= ALast) then
     begin
       f.Gradual   := fd.Diff(planes[Slot(k-span)], planes[Slot(k+span)], 1);
@@ -1419,6 +1474,18 @@ begin
     cv[i] := AFrames[i].Coverage;
   end;
   Result := FindCuts(t, sc, cv, AMinScore, ARatio, AWindow);
+  // only the light changed (or a flash): not a cut (see SameShot). Taken out
+  // after, their scores are still the background of the frames around them
+  c := 0;
+  i := 0;
+  for a := 0 to High(Result) do
+  begin
+    while (i < High(AFrames)) and (AFrames[i].Time < Result[a]) do Inc(i);
+    if (AFrames[i].Time = Result[a]) and (AFrames[i].Similarity >= SameShot) then Continue;
+    Result[c] := Result[a];
+    Inc(c);
+  end;
+  SetLength(Result, c);
   if not AGradual or (ASpan <= 0) then Exit;
 
   g := FindGradual(AFrames, ASpan, Result, AGradualMin);
