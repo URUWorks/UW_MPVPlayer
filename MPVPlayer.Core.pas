@@ -162,6 +162,10 @@ type
     FVideoCropVF: Boolean;                 // mpv < 0.38: no "video-crop", use vf=crop
     FStartAtPosMs: Integer;
     FPausePosMs: Integer;
+    // the position asked with a seek while playing, until mpv lands
+    // (MPV_EVENT_PLAYBACK_RESTART): right after the command, time-pos can
+    // still be the one from before the seek (-1: none)
+    FSeekTargetMs: Integer;
     FDefaultFPS: Double; // GetVideoFPS without video (audio files)
     FFileName: String;
     FMPVFileName: String;
@@ -798,6 +802,7 @@ begin
   FSMPTEMode := False;
   {$ENDIF}
   FPausePosMs := -1;
+  FSeekTargetMs := -1;
   FFileName := '';
   FMPVFileName := '';
   FVideoFilters := [];
@@ -1071,6 +1076,7 @@ begin
   FOverlayValid := False;
   FLastPos := -1;
   FPausePosMs := -1;
+  FSeekTargetMs := -1;
   FObsTimePos := 0;
   FObsTimeValid := False;
   FSeekPending := False;
@@ -1675,6 +1681,8 @@ procedure TMPVCore.InvalidateObservedTime;
 begin
   FObsTimeValid := False;
   FSeekPending := True;
+  // a seek of mpv or another command: its target is not known here
+  FSeekTargetMs := -1;
 end;
 
 // -----------------------------------------------------------------------------
@@ -1695,6 +1703,7 @@ var
   i: Double;
 begin
   if FPausePosMs > -1 then Exit(FPausePosMs);
+  if FSeekPending and (FSeekTargetMs > -1) then Exit(FSeekTargetMs);
   if ObservedTimeFresh then
     i := FObsTimePos * 1000.0
   else
@@ -1715,6 +1724,7 @@ end;
 function TMPVCore.GetMediaPosInSecs: Double;
 begin
   if FPausePosMs > -1 then Exit(FPausePosMs / 1000.0);
+  if FSeekPending and (FSeekTargetMs > -1) then Exit(FSeekTargetMs / 1000.0);
   if ObservedTimeFresh then
     Result := FObsTimePos
   else
@@ -1762,6 +1772,10 @@ begin
 
   s := FloatToStr(i, FFormatSettings);
   mpv_command_(['seek', PChar(s), 'absolute+exact']);
+  // after the command (it clears it): until mpv lands, the position is this
+  // one, not mpv's time-pos, which can still be the one before the seek
+  if (FPausePosMs = -1) and (FError >= 0) then
+    FSeekTargetMs := Max(0, AValue);
   QueueTimeCheck;
 end;
 
@@ -2587,8 +2601,10 @@ begin
 
     MPV_EVENT_SEEK:
     begin
-      // also the seeks that mpv does by itself (ab-loop, keyboard)
-      InvalidateObservedTime;
+      // also the seeks that mpv does by itself (ab-loop, keyboard). Ours
+      // keep their target (FSeekTargetMs) until mpv lands
+      FObsTimeValid := False;
+      FSeekPending := True;
       if Assigned(OnSeek) then OnSeek(Sender, GetMediaPosInMs);
     end;
 
@@ -2614,6 +2630,7 @@ begin
     begin
       // the seek ended: the next time-pos is the new position
       FSeekPending := False;
+      FSeekTargetMs := -1;
       if Assigned(FOnPlaybackRestart) then FOnPlaybackRestart(Sender);
     end;
 
