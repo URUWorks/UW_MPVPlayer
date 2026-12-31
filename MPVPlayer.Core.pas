@@ -2014,10 +2014,17 @@ function TMPVCore.GetVideoFPS: Double;
 const
   EPSILON = 0.1;
 begin
-  Result := mpv_get_property_double('container-fps');
+  // The cover of an audio file (and a still picture) is a video track of
+  // 1 fps for mpv: a frame step was a whole second. Use the default fps.
+  if mpv_get_property_boolean('current-tracks/video/image') then
+    Result := 0
+  else
+  begin
+    Result := mpv_get_property_double('container-fps');
 
-  if (Result < EPSILON) then
-    Result := mpv_get_property_double('estimated-vf-fps');
+    if (Result < EPSILON) then
+      Result := mpv_get_property_double('estimated-vf-fps');
+  end;
 
   if (Result < EPSILON) then
   begin
