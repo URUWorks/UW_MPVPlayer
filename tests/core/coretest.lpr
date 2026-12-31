@@ -195,12 +195,12 @@ begin
     end;
     Check(worst <= 60, Format('playing: differs from mpv''s time-pos by %d ms at most', [worst]));
     Check(n > 30, Format('playing: %d of 100 calls answered without asking mpv', [n]));
-    // a seek while playing: until mpv reports the new position, ask mpv (as
-    // before), not the observed value from before the seek
+    // a seek while playing: until mpv lands, the position asked, not the
+    // observed value from before the seek nor mpv's time-pos, which right
+    // after the command can still be the old one (it failed on CI: 1875 ms)
     C.SeekInMs(15000);
     p := C.GetMediaPosInMs;
-    q := Round(C.mpv_get_property_double('time-pos') * 1000);
-    Check(Abs(p - q) <= 1, Format('right after a seek while playing: %d ms = mpv''s %d ms', [p, q]));
+    Check(p = 15000, Format('right after a seek while playing: %d ms (asked 15000)', [p]));
     Pump(300);
     p := C.GetMediaPosInMs;
     Check((p >= 15000) and (p < 16000), Format('after the seek: %d ms', [p]));
